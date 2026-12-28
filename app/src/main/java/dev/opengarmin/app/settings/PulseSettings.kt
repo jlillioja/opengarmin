@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import dev.opengarmin.app.BuildConfig
 import dev.opengarmin.app.diagnostics.Diagnostics
 import dev.opengarmin.app.i18n.AppLanguage
 import dev.opengarmin.app.i18n.AppStrings
@@ -95,6 +96,38 @@ class PulseSettings(context: Context) {
         AppLanguage.fromTag(prefs.getString(KEY_APP_LANGUAGE, AppLanguage.SYSTEM.tag)),
     )
         private set
+    var juliusSyncEnabled by mutableStateOf(
+        prefs.getBoolean(KEY_JULIUS_ENABLED, BuildConfig.JULIUS_SYNC_URL.isNotBlank()),
+    )
+        private set
+    var juliusSyncUrl by mutableStateOf(
+        prefs.getString(KEY_JULIUS_URL, null) ?: BuildConfig.JULIUS_SYNC_URL,
+    )
+        private set
+    var juliusSyncToken by mutableStateOf(
+        prefs.getString(KEY_JULIUS_TOKEN, null) ?: BuildConfig.JULIUS_SYNC_TOKEN,
+    )
+        private set
+    var juliusLastSyncAt by mutableStateOf(
+        prefs.getLong(KEY_JULIUS_LAST_SYNC, 0L).takeIf { it > 0L },
+    )
+        private set
+    var juliusLastSyncStatus by mutableStateOf(
+        prefs.getString(KEY_JULIUS_LAST_STATUS, "") ?: "",
+    )
+        private set
+    var juliusLastSyncError by mutableStateOf(
+        prefs.getString(KEY_JULIUS_LAST_ERROR, "") ?: "",
+    )
+        private set
+    var juliusUploadedTotal by mutableIntStateOf(
+        prefs.getInt(KEY_JULIUS_UPLOADED_TOTAL, 0),
+    )
+        private set
+    var juliusPendingCount by mutableIntStateOf(
+        prefs.getInt(KEY_JULIUS_PENDING_COUNT, 0),
+    )
+        private set
 
     private val preferenceListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         applyPersistedValue(key)
@@ -139,6 +172,17 @@ class PulseSettings(context: Context) {
                 appLanguage = AppLanguage.fromTag(prefs.getString(KEY_APP_LANGUAGE, AppLanguage.SYSTEM.tag))
                 applyAppLocale(appLanguage)
             }
+            KEY_JULIUS_ENABLED -> juliusSyncEnabled = prefs.getBoolean(
+                KEY_JULIUS_ENABLED,
+                BuildConfig.JULIUS_SYNC_URL.isNotBlank(),
+            )
+            KEY_JULIUS_URL -> juliusSyncUrl = prefs.getString(KEY_JULIUS_URL, null) ?: BuildConfig.JULIUS_SYNC_URL
+            KEY_JULIUS_TOKEN -> juliusSyncToken = prefs.getString(KEY_JULIUS_TOKEN, null) ?: BuildConfig.JULIUS_SYNC_TOKEN
+            KEY_JULIUS_LAST_SYNC -> juliusLastSyncAt = prefs.getLong(KEY_JULIUS_LAST_SYNC, 0L).takeIf { it > 0L }
+            KEY_JULIUS_LAST_STATUS -> juliusLastSyncStatus = prefs.getString(KEY_JULIUS_LAST_STATUS, "") ?: ""
+            KEY_JULIUS_LAST_ERROR -> juliusLastSyncError = prefs.getString(KEY_JULIUS_LAST_ERROR, "") ?: ""
+            KEY_JULIUS_UPLOADED_TOTAL -> juliusUploadedTotal = prefs.getInt(KEY_JULIUS_UPLOADED_TOTAL, 0)
+            KEY_JULIUS_PENDING_COUNT -> juliusPendingCount = prefs.getInt(KEY_JULIUS_PENDING_COUNT, 0)
         }
     }
 
@@ -336,6 +380,59 @@ class PulseSettings(context: Context) {
         )
     }
 
+    fun updateJuliusSyncEnabled(value: Boolean) {
+        juliusSyncEnabled = value
+        prefs.edit().putBoolean(KEY_JULIUS_ENABLED, value).apply()
+    }
+
+    fun updateJuliusServerConfig(url: String, token: String) {
+        val cleanUrl = url.trim().trimEnd('/')
+        val cleanToken = token.trim()
+        juliusSyncUrl = cleanUrl
+        juliusSyncToken = cleanToken
+        prefs.edit()
+            .putString(KEY_JULIUS_URL, cleanUrl)
+            .putString(KEY_JULIUS_TOKEN, cleanToken)
+            .apply()
+    }
+
+    fun recordJuliusSyncSuccess(
+        uploadedDelta: Int,
+        deduplicatedDelta: Int,
+        pendingRemaining: Int,
+    ) {
+        val now = System.currentTimeMillis()
+        val total = juliusUploadedTotal + uploadedDelta
+        val summary = buildString {
+            append("Synced")
+            if (uploadedDelta > 0) append(" · +$uploadedDelta uploaded")
+            if (deduplicatedDelta > 0) append(" · $deduplicatedDelta already on JULIUS")
+        }
+        juliusLastSyncAt = now
+        juliusLastSyncStatus = summary
+        juliusLastSyncError = ""
+        juliusUploadedTotal = total
+        juliusPendingCount = pendingRemaining
+        prefs.edit()
+            .putLong(KEY_JULIUS_LAST_SYNC, now)
+            .putString(KEY_JULIUS_LAST_STATUS, summary)
+            .remove(KEY_JULIUS_LAST_ERROR)
+            .putInt(KEY_JULIUS_UPLOADED_TOTAL, total)
+            .putInt(KEY_JULIUS_PENDING_COUNT, pendingRemaining)
+            .apply()
+    }
+
+    fun recordJuliusSyncError(error: String, pendingRemaining: Int) {
+        juliusLastSyncStatus = "Waiting to retry"
+        juliusLastSyncError = error.take(300)
+        juliusPendingCount = pendingRemaining
+        prefs.edit()
+            .putString(KEY_JULIUS_LAST_STATUS, "Waiting to retry")
+            .putString(KEY_JULIUS_LAST_ERROR, error.take(300))
+            .putInt(KEY_JULIUS_PENDING_COUNT, pendingRemaining)
+            .apply()
+    }
+
     companion object {
         internal const val PREFS_NAME = "pulse_settings"
         internal const val KEY_APP_LANGUAGE = "app_language"
@@ -362,5 +459,13 @@ class PulseSettings(context: Context) {
         private const val KEY_LAST_TRIGGER = "last_sync_trigger"
         private const val KEY_LAST_KIND = "last_sync_kind"
         private const val KEY_DIAGNOSTICS_UNLOCKED = "diagnostics_unlocked"
+        private const val KEY_JULIUS_ENABLED = "julius_sync_enabled"
+        private const val KEY_JULIUS_URL = "julius_sync_url"
+        private const val KEY_JULIUS_TOKEN = "julius_sync_token"
+        private const val KEY_JULIUS_LAST_SYNC = "julius_last_sync_at"
+        private const val KEY_JULIUS_LAST_STATUS = "julius_last_sync_status"
+        private const val KEY_JULIUS_LAST_ERROR = "julius_last_sync_error"
+        private const val KEY_JULIUS_UPLOADED_TOTAL = "julius_uploaded_total"
+        private const val KEY_JULIUS_PENDING_COUNT = "julius_pending_count"
     }
 }

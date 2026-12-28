@@ -18,6 +18,7 @@ import dev.opengarmin.app.data.AppDatabase
 import dev.opengarmin.app.data.UnreadableFitException
 import dev.opengarmin.app.data.WellnessFileTypes
 import dev.opengarmin.app.diagnostics.Diagnostics
+import dev.opengarmin.app.julius.JuliusSyncWorker
 import dev.opengarmin.app.llm.ProviderStore
 import dev.opengarmin.app.settings.PulseSettings
 import kotlinx.coroutines.CancellationException
@@ -456,18 +457,22 @@ class WatchSyncWorker(
                 isWellnessItemKnown = { uid -> uid.isNotEmpty() && uid in knownWellness },
                 onFinished = { _, decoded, itemUid ->
                     noteProgress()
+                    JuliusSyncWorker.enqueueFileAndSchedule(context, decoded, "FIT_TYPE_4", itemUid)
                     queueActivityImport(decoded, itemUid)
                 },
                 onWellnessFile = { decoded, type, itemUid ->
                     noteProgress()
+                    JuliusSyncWorker.enqueueFileAndSchedule(context, decoded, type, itemUid)
                     queueWellnessImport(decoded, type, itemUid)
                 },
                 onLegacyActivityFile = { _, decoded, itemUid, onResult ->
                     noteProgress()
+                    JuliusSyncWorker.enqueueFileAndSchedule(context, decoded, "FIT_TYPE_4", itemUid)
                     queueActivityImport(decoded, itemUid, onResult)
                 },
                 onLegacyWellnessFile = { decoded, type, itemUid, onResult ->
                     noteProgress()
+                    JuliusSyncWorker.enqueueFileAndSchedule(context, decoded, type, itemUid)
                     queueWellnessImport(decoded, type, itemUid, onResult)
                 },
                 onUpToDate = {

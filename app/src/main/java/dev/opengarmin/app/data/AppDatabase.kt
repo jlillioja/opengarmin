@@ -1384,6 +1384,11 @@ class ActivityRepository(private val database: () -> AppDatabase) {
      * until [ACTIVITY_FAILURE_LIMIT].
      */
     suspend fun importWatchWellness(data: ByteArray, type: String, itemUid: String): List<WellnessDayEntity> {
+        if (WellnessFileTypes.isRawArchiveOnly(type)) {
+            if (WellnessFileTypes.isImmutable(type)) markWellnessFileImported(itemUid, type)
+            if (itemUid.isNotEmpty()) dao.clearFailedActivityFile(WELLNESS_FAILURE_PREFIX + itemUid)
+            return emptyList()
+        }
         val days = try {
             importWellness(data)
         } catch (e: UnreadableFitException) {

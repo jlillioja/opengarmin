@@ -22,6 +22,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -29,14 +30,22 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import android.net.Uri
 import dev.opengarmin.app.BuildConfig
 import dev.opengarmin.app.garmin.GarminDailySummary
 import dev.opengarmin.app.i18n.AppLanguage
 import dev.opengarmin.app.i18n.tr
+import dev.opengarmin.app.julius.JuliusSyncClient
+import dev.opengarmin.app.julius.JuliusSyncOutbox
+import dev.opengarmin.app.julius.JuliusSyncWorker
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import dev.opengarmin.app.llm.ProviderConfig
 import dev.opengarmin.app.llm.ProviderPresets
 import dev.opengarmin.app.settings.PulseSettings
@@ -105,8 +114,14 @@ fun SettingsScreen(
         mutableStateOf(settings.trainingLimitations ?: "")
     }
     var savedMessage by remember { mutableStateOf<String?>(null) }
+    var juliusUrlText by remember(settings.juliusSyncUrl) { mutableStateOf(settings.juliusSyncUrl) }
+    var juliusTokenText by remember(settings.juliusSyncToken) { mutableStateOf(settings.juliusSyncToken) }
+    var juliusBusy by remember { mutableStateOf(false) }
+    var juliusFeedback by remember { mutableStateOf<String?>(null) }
     var pendingRestore by remember { mutableStateOf<Uri?>(null) }
     var versionTaps by remember { mutableIntStateOf(0) }
+    val appContext = LocalContext.current.applicationContext
+    val juliusScope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
     val fitPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) onImportFit(uri)
@@ -659,6 +674,130 @@ fun SettingsScreen(
                     style = MaterialTheme.typography.labelSmall,
                     color = PulseColors.TextMuted,
                 )
+            }
+        }
+
+        SectionLabel("Local server sync (JULIUS)")
+        PulseCard(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(PulseSpacing.xl),
+                verticalArrangement = Arrangement.spacedBy(PulseSpacing.md),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "Auto-push raw FIT files to JULIUS",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = PulseColors.Text,
+                        )
+                        Text(
+                            "Queues every synced watch file and uploads deduplicated over HTTPS when on your LAN.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = PulseColors.TextMuted,
+                        )
+                    }
+                    Switch(
+                        checked = settings.juliusSyncEnabled,
+                        onCheckedChange = { enabled ->
+                            settings.updateJuliusSyncEnabled(enabled)
+                            if (enabled) JuliusSyncWorker.schedule(appContext)
+                        },
+                    )
+                }
+                OutlinedTextField(
+                    value = juliusUrlText,
+                    onValueChange = { juliusUrlText = it },
+                    label = { Text("Server URL") },
+                    placeholder = { Text("https://venu3.jlillioja.com:8443") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = juliusTokenText,
+                    onValueChange = { juliusTokenText = it },
+                    label = { Text("Bearer token") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(PulseSpacing.sm)) {
+                    PrimaryButton(
+                        "Save",
+                        onClick = {
+                            focusManager.clearFocus()
+                            settings.updateJuliusServerConfig(juliusUrlText, juliusTokenText)
+                            juliusFeedback = "Saved JULIUS server configuration."
+                            if (settings.juliusSyncEnabled) JuliusSyncWorker.schedule(appContext)
+                        },
+                        enabled = !juliusBusy,
+                    )
+                    PrimaryButton(
+                        if (juliusBusy) "Working…" else "Test",
+                        onClick = {
+                            focusManager.clearFocus()
+                            settings.updateJuliusServerConfig(juliusUrlText, juliusTokenText)
+                            juliusBusy = true
+                            juliusFeedback = "Testing connection…"
+                            juliusScope.launch {
+                                val res = withContext(Dispatchers.IO) {
+                                    JuliusSyncClient().testConnection(juliusUrlText, juliusTokenText)
+                                }
+                                juliusFeedback = res.message
+                                juliusBusy = false
+                            }
+                        },
+                        enabled = !juliusBusy,
+                    )
+                    PrimaryButton(
+                        "Upload now",
+                        onClick = {
+                            focusManager.clearFocus()
+                            settings.updateJuliusServerConfig(juliusUrlText, juliusTokenText)
+                            juliusBusy = true
+                            juliusFeedback = "Scanning & uploading…"
+                            juliusScope.launch {
+                                val (backfilled, summary, remaining) = withContext(Dispatchers.IO) {
+                                    val outbox = JuliusSyncOutbox.forContext(appContext)
+                                    val added = outbox.backfillFromFilesDir(appContext.filesDir)
+                                    val sum = JuliusSyncClient().flushOutbox(outbox, juliusUrlText, juliusTokenText)
+                                    Triple(added, sum, outbox.pendingCount())
+                                }
+                                if (summary.failed == 0) {
+                                    settings.recordJuliusSyncSuccess(summary.uploaded, summary.deduplicated, remaining)
+                                    juliusFeedback =
+                                        "Done: +${summary.uploaded} uploaded, ${summary.deduplicated} already on JULIUS" +
+                                            if (backfilled > 0) " (queued $backfilled local file(s))." else "."
+                                } else {
+                                    settings.recordJuliusSyncError(summary.lastError ?: "Upload failed", remaining)
+                                    juliusFeedback = "Failed (${summary.failed}): ${summary.lastError ?: "check server"}"
+                                }
+                                juliusBusy = false
+                            }
+                        },
+                        enabled = !juliusBusy,
+                    )
+                }
+                val statusLine = buildString {
+                    append("Uploaded total: ${settings.juliusUploadedTotal}")
+                    append(" · Pending: ${settings.juliusPendingCount}")
+                    if (settings.juliusLastSyncStatus.isNotBlank()) {
+                        append(" · ${settings.juliusLastSyncStatus}")
+                    }
+                }
+                Text(statusLine, style = MaterialTheme.typography.labelSmall, color = PulseColors.TextMuted)
+                if (settings.juliusLastSyncError.isNotBlank()) {
+                    Text(
+                        settings.juliusLastSyncError,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = PulseColors.Coral,
+                    )
+                }
+                juliusFeedback?.let {
+                    Text(it, style = MaterialTheme.typography.labelMedium, color = PulseColors.Teal)
+                }
             }
         }
 

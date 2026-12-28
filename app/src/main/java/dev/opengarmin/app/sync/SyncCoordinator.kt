@@ -950,7 +950,7 @@ class SyncCoordinator(
             processListItems(listItems.toList())
             return
         }
-        val healthTypes = listOf("FIT_TYPE_49", "FIT_TYPE_44", "FIT_TYPE_72")
+        val healthTypes = WellnessFileTypes.probeTypes
         val present = healthTypes.associateWith { type ->
             listItems.any { gdxmlLookup.typeOf(it) == type }
         }

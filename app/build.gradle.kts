@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     kotlin("android")
@@ -8,12 +10,21 @@ plugins {
 fun buildConfigString(value: String): String =
     "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 
+val localProps = Properties().apply {
+    val f = rootProject.file("local.properties")
+    if (f.isFile) f.inputStream().use { load(it) }
+}
+
 val envOpenAiBaseUrl =
     System.getenv("PULSE_OPENAI_BASE_URL") ?: System.getenv("OPENAI_BASE_URL") ?: ""
 val envOpenAiApiKey =
     System.getenv("PULSE_OPENAI_API_KEY") ?: System.getenv("OPENAI_API_KEY") ?: ""
 val envOpenAiModel =
     System.getenv("PULSE_OPENAI_MODEL") ?: System.getenv("OPENAI_MODEL") ?: ""
+val envJuliusSyncUrl =
+    System.getenv("JULIUS_SYNC_URL") ?: localProps.getProperty("julius.sync.url") ?: ""
+val envJuliusSyncToken =
+    System.getenv("JULIUS_SYNC_TOKEN") ?: localProps.getProperty("julius.sync.token") ?: ""
 
 // Release versioning is overridden by the release workflow from the git tag.
 val appVersionName = System.getenv("VERSION_NAME")?.trim()?.takeIf { it.isNotEmpty() } ?: "0.1.0"
@@ -40,6 +51,8 @@ android {
         buildConfigField("String", "OPENAI_BASE_URL", buildConfigString(envOpenAiBaseUrl))
         buildConfigField("String", "OPENAI_API_KEY", buildConfigString(envOpenAiApiKey))
         buildConfigField("String", "OPENAI_MODEL", buildConfigString(envOpenAiModel))
+        buildConfigField("String", "JULIUS_SYNC_URL", buildConfigString(envJuliusSyncUrl))
+        buildConfigField("String", "JULIUS_SYNC_TOKEN", buildConfigString(envJuliusSyncToken))
     }
 
     buildFeatures {

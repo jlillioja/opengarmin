@@ -3,6 +3,7 @@ package dev.opengarmin.app.sync
 import android.app.Application
 import android.os.Handler
 import android.os.Looper
+import dev.opengarmin.app.data.WellnessFileTypes
 import dev.opengarmin.protocol.GarminSession
 import dev.opengarmin.protocol.Gdi
 import dev.opengarmin.protocol.GdiFrame
@@ -105,7 +106,7 @@ class SyncCoordinatorTest {
 
         // The directory arrives before the post-cut timer fires.
         sendList(item(1, "FIT_TYPE_4"), settleMs = 1_500)
-        repeat(3) { sendList(settleMs = 0) } // empty sleep/HRV probes
+        repeat(WellnessFileTypes.probeTypes.size) { sendList(settleMs = 0) } // empty health probes
         idle(5_000)
         assertFalse(coordinator.isDone())
 
@@ -120,7 +121,7 @@ class SyncCoordinatorTest {
         val added = ProtoWriter().bytes(1, Gdi.encodeItemReference(item(3, "FIT_TYPE_32"))).toByteArray()
         sendFileAccess(12, added)
         sendList(item(1, "FIT_TYPE_4"), item(2, "FIT_TYPE_49"), settleMs = 0)
-        repeat(2) { sendList(settleMs = 0) } // empty HRV/daily probes
+        repeat(WellnessFileTypes.probeTypes.size - 1) { sendList(settleMs = 0) } // remaining health probes
         sendThreshold()
         idle(60_000)
 

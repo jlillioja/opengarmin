@@ -19,6 +19,7 @@ import dev.opengarmin.app.data.PlannedWorkoutEntity
 import dev.opengarmin.app.data.WorkoutSendStatus
 import dev.opengarmin.app.diagnostics.Diagnostics
 import dev.opengarmin.app.i18n.localized
+import dev.opengarmin.app.julius.JuliusSyncWorker
 import dev.opengarmin.app.settings.PulseSettings
 import dev.opengarmin.app.util.formatFileSize
 import dev.opengarmin.protocol.FitPaceBand
@@ -266,17 +267,21 @@ class SyncSessionController(
                 ui.log(
                     "SYNC complete: raw=${raw.length()} decoded=${decoded.length()} (${decoded.name})",
                 )
+                JuliusSyncWorker.enqueueFileAndSchedule(context, decoded, "FIT_TYPE_4", itemUid)
                 importer.importFit(decoded, itemUid)
             },
             onWellnessFile = { decoded, type, itemUid ->
                 ui.log("WELLNESS file $type: ${decoded.name} (${decoded.length()} bytes)")
+                JuliusSyncWorker.enqueueFileAndSchedule(context, decoded, type, itemUid)
                 importer.importWellness(decoded, type, itemUid)
             },
             onLegacyActivityFile = { _, decoded, itemUid, onResult ->
+                JuliusSyncWorker.enqueueFileAndSchedule(context, decoded, "FIT_TYPE_4", itemUid)
                 importer.importFit(decoded, itemUid, onResult)
             },
             onLegacyWellnessFile = { decoded, type, itemUid, onResult ->
                 ui.log("WELLNESS file $type: ${decoded.name} (${decoded.length()} bytes)")
+                JuliusSyncWorker.enqueueFileAndSchedule(context, decoded, type, itemUid)
                 importer.importWellness(decoded, type, itemUid, onResult)
             },
             auditOnly = { syncFullScan },
