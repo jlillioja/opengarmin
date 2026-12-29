@@ -443,7 +443,10 @@ object Gdi {
         ProtoWriter().fixed64(1, uuid.most).fixed64(2, uuid.least).toByteArray()
 
     fun encodeDataType(dt: DataTypeInfo): ByteArray {
-        val w = ProtoWriter().uint32(1, dt.format)
+        // DataTypeInfo.format (field 1) is a required proto2 enum where 0 = FIT.
+        // Always emit it on the wire; omitting field 1 causes newer watches
+        // (e.g. Venu 3) to reject filtered ItemListRequests with status=6.
+        val w = ProtoWriter().enumAlways(1, dt.format)
         dt.gdxmlString?.let { w.string(2, it) }
         // proto2 defaults: omit zero values so the watch sees the same shape
         // as the official client's DataType builder.

@@ -44,6 +44,22 @@ class GdiTest {
     }
 
     @Test
+    fun `encodeDataType always writes format field even when zero`() {
+        val dt = Gdi.DataTypeInfo(
+            format = 0,
+            gdxmlString = "FIT_TYPE_49",
+            gdxmlStringKey = 0,
+            gdxmlFileIdentifier = null,
+            softwareUpdatePath = null,
+            specialCase = 0,
+            updatePartNumber = null,
+        )
+        val encoded = Gdi.encodeDataType(dt)
+        // field 1 (varint 0) = 08 00, field 2 (len 11, "FIT_TYPE_49")
+        assertTrue(Hex.encode(encoded).startsWith("0800120b"))
+    }
+
+    @Test
     fun `builds responses for device-initiated requests`() {
         // Core.LocationUpdatedSetEnabledRequest { enabled=true, requests=[{requested=0}] }
         assertEquals(

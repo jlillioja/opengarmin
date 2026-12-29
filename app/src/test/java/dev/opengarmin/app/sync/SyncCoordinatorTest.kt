@@ -132,6 +132,35 @@ class SyncCoordinatorTest {
     }
 
     @Test
+    fun `pages directory using sessionId even when page 1 has max transactionId`() {
+        audit = true
+        sendCapabilities()
+        // Page 1 returns a high transactionId (767) and opens session 1.
+        sendList(
+            item(1, "FIT_TYPE_41", tx = 767),
+            item(2, "FIT_TYPE_4", tx = 60),
+            sessionId = 1,
+            settleMs = 0,
+        )
+        assertTrue(logs.any { "ItemListRequest page 2 session=1 tx=0" in it })
+
+        // Page 2 closes session (sessionId = 0) and delivers sleep/HRV items.
+        sendList(
+            item(3, "FIT_TYPE_49", tx = 500),
+            item(4, "FIT_TYPE_68", tx = 501),
+            sessionId = 0,
+            settleMs = 0,
+        )
+        // Only the absent probeTypes are queried (6 remaining of 8).
+        repeat(WellnessFileTypes.probeTypes.size - 2) { sendList(settleMs = 0) }
+        idle(1_000)
+
+        assertEquals(listOf("done"), events)
+        assertTrue(logs.any { "resolved=FIT_TYPE_49 " in it })
+        assertTrue(logs.any { "resolved=FIT_TYPE_68 " in it })
+    }
+
+    @Test
     fun `a normal sync after an audit pulls again`() {
         audit = true
         sendList(item(1, "FIT_TYPE_4"))
@@ -146,12 +175,12 @@ class SyncCoordinatorTest {
 
     private val payload = ByteArray(64) { it.toByte() }
 
-    private fun item(id: Long, type: String) = Gdi.ItemReference(
+    private fun item(id: Long, type: String, tx: Int = id.toInt()) = Gdi.ItemReference(
         uid = Gdi.Uuid(0, id),
         dataType = Gdi.DataTypeInfo(0, type, 0, null, null, 0, null),
         dataSize = payload.size.toLong(),
         requestedFlags = 0,
-        transactionId = id.toInt(),
+        transactionId = tx,
         urgency = 0,
     )
 
@@ -161,8 +190,13 @@ class SyncCoordinatorTest {
     private fun sendCapabilities() =
         sendSmart(Gdi.wrapSmart(Gdi.SMART_CORE, ProtoWriter().bytes(9, byteArrayOf(16, 1)).toByteArray()))
 
-    private fun sendList(vararg items: Gdi.ItemReference, settleMs: Long = 5_000) {
+    private fun sendList(
+        vararg items: Gdi.ItemReference,
+        sessionId: Int = 0,
+        settleMs: Long = 5_000,
+    ) {
         val list = ProtoWriter()
+        if (sessionId != 0) list.uint32(2, sessionId)
         items.forEach { list.bytes(4, Gdi.encodeItemReference(it)) }
         sendFileAccess(10, list.toByteArray())
         idle(settleMs)

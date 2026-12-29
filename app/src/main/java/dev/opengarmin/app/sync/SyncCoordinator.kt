@@ -130,6 +130,8 @@ class SyncCoordinator(
     private var listPagePending = false
     private var listPageCount = 0
     private var listCursor = 0
+    private var listSessionId = 0
+    private var listTruncated = false
     private val listItems = ArrayList<Gdi.ItemReference>()
     private var activityListProbeRequested = false
     private var activityListProbePending = false
@@ -255,6 +257,8 @@ class SyncCoordinator(
         listPagePending = false
         listPageCount = 0
         listCursor = 0
+        listSessionId = 0
+        listTruncated = false
         listItems.clear()
         activityListProbeRequested = false
         activityListProbePending = false
@@ -465,13 +469,13 @@ class SyncCoordinator(
         if (auditOnly()) return
         val queuedKeys = wellnessQueue.mapNotNull { item ->
             val uid = item.uid?.hex() ?: return@mapNotNull null
-            WellnessFileTypes.cacheKey(gdxmlLookup.typeOf(item), uid, item.transactionId)
+            WellnessFileTypes.cacheKey(gdxmlLookup.typeOf(item), uid, item.transactionId, item.dataSize)
         }.toHashSet()
         val newItems = notification.items.filter { item ->
             val uid = item.uid?.hex().orEmpty()
             val type = gdxmlLookup.typeOf(item)
-            val key = WellnessFileTypes.cacheKey(type, uid, item.transactionId)
-            val immutable = WellnessFileTypes.isImmutable(type)
+            val key = WellnessFileTypes.cacheKey(type, uid, item.transactionId, item.dataSize)
+            val cacheable = WellnessFileTypes.shouldMarkImported(type, key)
             // SETTINGS_CHANGE carries no health samples and costs the watch a
             // full transfer slot; skipping it makes the subsequent directory
             // request much faster. Workout files (FIT_TYPE_5/FIT_TYPE_56) are
@@ -484,7 +488,7 @@ class SyncCoordinator(
                 type != "FIT_TYPE_5" &&
                 type != "FIT_TYPE_56" &&
                 uid.isNotEmpty() && key !in queuedKeys &&
-                !(immutable && isWellnessItemKnown(key))
+                !(cacheable && isWellnessItemKnown(key))
         }
         wellnessQueue.addAll(newItems)
         if (pipe == null && !wellnessTransfer) pullNextWellness()
@@ -753,34 +757,42 @@ class SyncCoordinator(
         directoryReads++
         listItems.clear()
         listCursor = 0
+        listSessionId = 0
+        listTruncated = false
         listPageCount = 0
         healthProbeQueue.clear()
         healthProbePending = false
         healthProbeType = ""
         healthProbeRequested = false
-        requestListPage(0)
+        requestListPage(sessionId = 0, transactionId = 0)
     }
 
     /**
-     * The watch caps each ItemListResponse at 100 entries and sets
-     * next_transaction_id to 0, so the only reliable way to reach the rest of
-     * the directory is to use the highest transaction id from the page as the
-     * cursor for the next request.
+     * The watch caps each ItemListResponse at 100 entries. Modern watches
+     * (e.g. Venu 3) return a non-zero `sessionId` cursor so subsequent pages
+     * must pass that `sessionId` with `transactionId = 0` (items are returned
+     * in UID/directory order, not sorted by transactionId). Older firmware that
+     * leaves `sessionId == 0` falls back to advancing `transactionId`.
      */
-    private fun requestListPage(transactionId: Int) {
+    private fun requestListPage(sessionId: Int, transactionId: Int) {
         if (listPageCount >= 20) {
             log("FILE LIST stopped after $listPageCount pages")
+            listTruncated = true
             listReceived = true
             finishMainListAndProbe()
             return
         }
         listPageCount++
         listPagePending = true
-        log("GDI → ItemListRequest page $listPageCount tx=$transactionId")
+        log("GDI → ItemListRequest page $listPageCount session=$sessionId tx=$transactionId")
         gdi.sendSmart(
             Gdi.wrapSmart(
                 Gdi.SMART_FILE_ACCESS,
-                Gdi.itemListRequest(transactionId = transactionId, maxItemCount = 100),
+                Gdi.itemListRequest(
+                    sessionId = sessionId,
+                    transactionId = transactionId,
+                    maxItemCount = 100,
+                ),
             ),
         ) { response ->
             handler.post { handleSmart(response) }
@@ -881,7 +893,8 @@ class SyncCoordinator(
         gdxmlLookup.learn(list.items)
         log(
             "FILE LIST status=${list.status} session=${list.sessionId} " +
-                "nextTx=${list.nextTransactionId} items=${list.items.size}",
+                "nextTx=${list.nextTransactionId} items=${list.items.size}" +
+                (if (list.status != 0) " err=${list.errorCode}" else ""),
         )
         if (list.items.size > 1 || auditOnly()) {
             list.items.forEach { item ->
@@ -929,10 +942,21 @@ class SyncCoordinator(
         val previousCursor = listCursor
         val pageMax = list.items.maxOfOrNull { it.transactionId } ?: previousCursor
         listCursor = maxOf(listCursor, pageMax)
-        log("FILE LIST page tx=$previousCursor..$listCursor added=$added total=${listItems.size}")
-        if (list.items.size >= 100 && listCursor > previousCursor) {
-            requestListPage(listCursor)
+        listSessionId = list.sessionId
+        log(
+            "FILE LIST page session=${list.sessionId} tx=$previousCursor..$listCursor " +
+                "added=$added total=${listItems.size}",
+        )
+        if (list.status == 0 && list.sessionId != 0 && added > 0) {
+            requestListPage(sessionId = list.sessionId, transactionId = 0)
             return
+        }
+        if (list.status == 0 && list.sessionId == 0 && list.items.size >= 100 && listCursor > previousCursor) {
+            requestListPage(sessionId = 0, transactionId = listCursor)
+            return
+        }
+        if (list.sessionId != 0 || list.items.size >= 100) {
+            listTruncated = true
         }
         listReceived = true
         finishMainListAndProbe()
@@ -954,9 +978,9 @@ class SyncCoordinator(
         val present = healthTypes.associateWith { type ->
             listItems.any { gdxmlLookup.typeOf(it) == type }
         }
-        // A full response may be truncated before an older health item, so
-        // re-query every type even when one of them is present.
-        val probeTypes = if (listItems.size >= 100) {
+        // Only re-query already-present types when the main directory read was
+        // truncated; otherwise probe only the types absent from the full list.
+        val probeTypes = if (listTruncated) {
             healthTypes
         } else {
             healthTypes.filter { present[it] != true }
@@ -969,6 +993,7 @@ class SyncCoordinator(
         healthProbeQueue.addAll(probeTypes)
         log(
             "HEALTH LIST probe queued (main list ${listItems.size} item(s), " +
+                "truncated=$listTruncated, " +
                 present.entries.joinToString { "${it.key}=${it.value}" } + ")",
         )
         startNextHealthProbe()
@@ -990,7 +1015,7 @@ class SyncCoordinator(
         gdi.sendSmart(
             Gdi.wrapSmart(
                 Gdi.SMART_FILE_ACCESS,
-                Gdi.itemListRequest(maxItemCount = 1000, includedDataTypes = listOf(dataType(type))),
+                Gdi.itemListRequest(maxItemCount = 100, includedDataTypes = listOf(dataType(type))),
             ),
         ) { response ->
             handler.post { handleSmart(response) }
