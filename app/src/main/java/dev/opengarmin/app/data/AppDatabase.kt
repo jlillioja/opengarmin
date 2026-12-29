@@ -1385,7 +1385,7 @@ class ActivityRepository(private val database: () -> AppDatabase) {
      */
     suspend fun importWatchWellness(data: ByteArray, type: String, itemUid: String): List<WellnessDayEntity> {
         if (WellnessFileTypes.isRawArchiveOnly(type)) {
-            if (WellnessFileTypes.isImmutable(type)) markWellnessFileImported(itemUid, type)
+            if (WellnessFileTypes.shouldMarkImported(type, itemUid)) markWellnessFileImported(itemUid, type)
             if (itemUid.isNotEmpty()) dao.clearFailedActivityFile(WELLNESS_FAILURE_PREFIX + itemUid)
             return emptyList()
         }
@@ -1399,7 +1399,7 @@ class ActivityRepository(private val database: () -> AppDatabase) {
             }
             throw e
         }
-        if (WellnessFileTypes.isImmutable(type)) markWellnessFileImported(itemUid, type)
+        if (WellnessFileTypes.shouldMarkImported(type, itemUid)) markWellnessFileImported(itemUid, type)
         if (itemUid.isNotEmpty()) dao.clearFailedActivityFile(WELLNESS_FAILURE_PREFIX + itemUid)
         return days
     }

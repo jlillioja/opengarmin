@@ -1,5 +1,6 @@
 package dev.opengarmin.app.julius
 
+import dev.opengarmin.app.data.WellnessFileTypes
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.json.JSONArray
@@ -89,5 +90,22 @@ class JuliusSyncClientTest {
         assertTrue(uploadReq.getHeader("X-Venu3-Rel-Path")!!.startsWith("HRVStatus/"))
         val exportReq = server.takeRequest()
         assertEquals("/api/v1/export", exportReq.path)
+    }
+
+    @Test
+    fun `WellnessFileTypes pulls all data types including future FIT types and skips media`() {
+        assertTrue(WellnessFileTypes.isPullable("FIT_TYPE_32", 1024))
+        assertTrue(WellnessFileTypes.isPullable("FIT_TYPE_68", 2048))
+        assertTrue(WellnessFileTypes.isPullable("FIT_TYPE_999", 512))
+        assertTrue(WellnessFileTypes.isPullable("LiveActivity", 256))
+        assertFalse(WellnessFileTypes.isPullable("FIT_TYPE_4", 4096))
+        assertFalse(WellnessFileTypes.isPullable("MEDIA_TRACK", 1024))
+        assertFalse(WellnessFileTypes.isPullable("IQWatchFaces", 1024))
+        assertFalse(WellnessFileTypes.isPullable("FIT_TYPE_61", 10L * 1024L * 1024L))
+
+        val monKey = WellnessFileTypes.cacheKey("FIT_TYPE_32", "abc", 12, 999)
+        assertEquals("abc:tx12:sz999", monKey)
+        assertTrue(WellnessFileTypes.shouldMarkImported("FIT_TYPE_32", monKey))
+        assertFalse(WellnessFileTypes.shouldMarkImported("FIT_TYPE_32", "day"))
     }
 }

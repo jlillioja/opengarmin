@@ -219,15 +219,15 @@ class ActivityImporter(
         onResult: ((Boolean) -> Unit)? = null,
     ) {
         val job = scope.launch {
-            val immutable = WellnessFileTypes.isImmutable(type)
+            val cacheable = WellnessFileTypes.shouldMarkImported(type, itemUid)
             val result = withContext(Dispatchers.IO) {
                 runCatching { repository.importWatchWellness(file.readBytes(), type, itemUid) }
             }
             result.onSuccess { days ->
+                if (cacheable && itemUid.isNotEmpty()) knownWellnessUids = knownWellnessUids + itemUid
                 if (days.isEmpty()) {
-                    ui.log("WELLNESS $type contained no health samples")
+                    ui.log("WELLNESS $type archived (no Room health samples)")
                 } else {
-                    if (immutable) knownWellnessUids = knownWellnessUids + itemUid
                     days.forEach { day ->
                         val distance = "%.2f".format(day.distanceMeters / 1000.0)
                         ui.log(

@@ -537,7 +537,7 @@ class WatchSyncWorker(
             pendingImports += importScope.launch {
                 runCatching {
                     val days = repository.importWatchWellness(decoded.readBytes(), type, itemUid)
-                    if (WellnessFileTypes.isImmutable(type) && itemUid.isNotEmpty()) {
+                    if (WellnessFileTypes.shouldMarkImported(type, itemUid) && itemUid.isNotEmpty()) {
                         knownWellness.add(itemUid)
                     }
                     days.size

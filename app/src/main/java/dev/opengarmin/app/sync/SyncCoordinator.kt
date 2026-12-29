@@ -1065,16 +1065,16 @@ class SyncCoordinator(
         // this app already imported so a normal sync stays incremental.
         val queuedKeys = wellnessQueue.mapNotNull { item ->
             val uid = item.uid?.hex() ?: return@mapNotNull null
-            WellnessFileTypes.cacheKey(gdxmlLookup.typeOf(item), uid, item.transactionId)
+            WellnessFileTypes.cacheKey(gdxmlLookup.typeOf(item), uid, item.transactionId, item.dataSize)
         }.toHashSet()
         val healthItems = items.filter { item ->
             val type = gdxmlLookup.typeOf(item) ?: return@filter false
             val uid = item.uid?.hex() ?: return@filter false
-            val key = WellnessFileTypes.cacheKey(type, uid, item.transactionId)
-            val immutable = WellnessFileTypes.isImmutable(type)
-            type in WellnessFileTypes.pullable &&
+            val key = WellnessFileTypes.cacheKey(type, uid, item.transactionId, item.dataSize)
+            val cacheable = WellnessFileTypes.shouldMarkImported(type, key)
+            WellnessFileTypes.isPullable(type, item.dataSize) &&
                 key !in queuedKeys &&
-                !(immutable && isWellnessItemKnown(key)) &&
+                !(cacheable && isWellnessItemKnown(key)) &&
                 item.uid?.hex() != pendingActivityItem?.uid?.hex()
         }
         if (healthItems.isNotEmpty()) {
@@ -1414,7 +1414,12 @@ class SyncCoordinator(
         val type = pulledWellnessType
         val item = inFlightWellness
         val uid = item?.uid?.hex().orEmpty()
-        val wellnessKey = WellnessFileTypes.cacheKey(type, uid, item?.transactionId ?: 0)
+        val wellnessKey = WellnessFileTypes.cacheKey(
+            type,
+            uid,
+            item?.transactionId ?: 0,
+            item?.dataSize ?: 0L,
+        )
         activePull = null
         pulledWellnessType = ""
         wellnessTransfer = false
